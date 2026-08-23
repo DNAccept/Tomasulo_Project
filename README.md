@@ -36,7 +36,7 @@ See the README in each subdirectory for what belongs there and why.
 - `results/` — raw, processed, and figure outputs
 - `presentation/` — paper-review deck, final defence deck
 - `report/` — IEEE-style technical report
-- `ai_use_declaration/` — AI-use log per Part I §7
+- `ai_use_declaration/` — AI-use log
 - `matlab/` — analytical IPC-sensitivity model
 
 ## Requirements
