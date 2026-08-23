@@ -16,7 +16,7 @@ on the identical kernel.
 
 | Role | Name |
 |---|---|
-| Project Manager & Architecture Lead | *(you)* |
+| Project Manager & Architecture Lead | |
 | C/C++ Implementation & Performance Lead | |
 | Python/MATLAB Experimentation & Data Analysis Lead | |
 | Testing, Validation, Documentation & Reproducibility Lead | |
@@ -60,4 +60,4 @@ team's unique kernel instance.
 
 ## AI-Use Declaration
 
-See `ai_use_declaration/ai_use_log.md`, updated weekly per Part I §7.
+See `ai_use_declaration/ai_use_log.md`.
