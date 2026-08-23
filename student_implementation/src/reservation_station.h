@@ -59,7 +59,8 @@ typedef enum {
     RS_STATE_WAIT,      /**< Waiting for source operands (RAW dependency pending) */
     RS_STATE_READY,     /**< All operands available; ready to dispatch to functional unit */
     RS_STATE_EXEC,      /**< Actively executing in functional unit pipeline */
-    RS_STATE_DONE       /**< Execution finished; waiting for CDB broadcast / arbitration */
+    RS_STATE_DONE,      /**< Execution finished; waiting for CDB broadcast / arbitration */
+    RS_STATE_WAIT_BROADCAST /**< Result computed; held in arbitration buffer waiting for CDB */
 } RSState;
 
 /**
@@ -83,7 +84,9 @@ typedef struct {
     int inst_id;                /**< Dynamic instruction sequence identifier / program order ID */
     int issued_cycle;           /**< Simulation cycle at which instruction was issued into this RS */
     int cycles_remaining;       /**< Functional unit execution cycles remaining */
+    int total_latency;          /**< Configured execution latency for latency-invariant checks */
     bool executing;             /**< Flag indicating if station is currently executing */
+    double computed_result;     /**< Computed arithmetic result held for CDB broadcast */
     RSState state;              /**< High-level lifecycle state for debugging and trace analysis */
 } ReservationStation;
 
@@ -116,6 +119,20 @@ static inline const char* rs_tag_to_str(Tag tag) {
         case TAG_MUL2: return "MUL2";
         case TAG_MUL3: return "MUL3";
         default:       return " -- ";
+    }
+}
+
+/**
+ * @brief Convert RSState enum to string representation.
+ */
+static inline const char* rs_state_to_str(RSState state) {
+    switch (state) {
+        case RS_STATE_WAIT:           return "WAIT";
+        case RS_STATE_READY:          return "READY";
+        case RS_STATE_EXEC:           return "EXEC";
+        case RS_STATE_DONE:           return "DONE";
+        case RS_STATE_WAIT_BROADCAST: return "W_CDB";
+        default:                      return "IDLE";
     }
 }
 

@@ -51,6 +51,9 @@ typedef struct {
     Tag tag;                    /**< Producer RS Tag carrying the result */
     double value;               /**< 64-bit floating-point computed data value */
     int inst_id;                /**< Instruction ID of the broadcasting instruction (for logging) */
+    bool contested;             /**< True if multiple FUs completed simultaneously */
+    Tag winner_tag;             /**< Winning RS Tag */
+    Tag loser_tag;              /**< Loser RS Tag held in waiting buffer */
 } CommonDataBus;
 
 /**
@@ -63,6 +66,9 @@ static inline void cdb_clear(CommonDataBus* bus) {
     bus->tag = TAG_NONE;
     bus->value = 0.0;
     bus->inst_id = 0;
+    bus->contested = false;
+    bus->winner_tag = TAG_NONE;
+    bus->loser_tag = TAG_NONE;
 }
 
 /**

@@ -1,0 +1,13 @@
+ 1 ADD.D 2 4 6 ADD.D F2, F4, F6 ; Route 1 base distance
+ 2 MUL.D 2 2 8 MUL.D F2, F2, F8 ; Route 1 cost factor (WAR on F2)
+ 3 ADD.D 10 12 14 ADD.D F10, F12, F14 ; Route 2 distance
+ 4 MUL.D 10 10 12 MUL.D F10, F10, F12 ; Route 2 route cost
+ 5 ADD.D 16 18 20 ADD.D F16, F18, F20 ; Route 3 distance
+ 6 MUL.D 16 16 18 MUL.D F16, F16, F18 ; Route 3 route cost
+ 7 ADD.D 22 24 26 ADD.D F22, F24, F26 ; Route 4 distance
+ 8 MUL.D 22 22 24 MUL.D F22, F22, F24 ; Route 4 route cost
+ 9 ADD.D 30 2 0 ADD.D F30, F2, F0 ; Accumulate init
+10 ADD.D 30 30 10 ADD.D F30, F30, F10 ; Accumulate Route 2
+11 ADD.D 30 30 16 ADD.D F30, F30, F16 ; Accumulate Route 3
+12 ADD.D 30 30 22 ADD.D F30, F30, F22 ; Accumulate Route 4
+13 MUL.D 30 30 31 MUL.D F30, F30, F31 ; Weighted route network reduction
