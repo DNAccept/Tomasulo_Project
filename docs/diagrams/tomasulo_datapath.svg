@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 780" width="1150" height="780" style="background-color: #FAFAFA; font-family: 'Segoe UI', Arial, Helvetica, sans-serif;">
+    <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#333333" />
+        </marker>
+        <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#0CA678" />
+        </marker>
+        <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#7950F2" />
+        </marker>
+        <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#E03131" />
+        </marker>
+        <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+            <feDropShadow dx="2" dy="2" stdDeviation="3" flood-opacity="0.1" />
+        </filter>
+    </defs>
+
+    <!-- Title Header -->
+    <rect x="20" y="15" width="1110" height="55" rx="8" fill="#1E293B" filter="url(#shadow)"/>
+    <text x="40" y="42" fill="#F8FAFC" font-size="18" font-weight="bold">Tomasulo Microarchitecture Datapath &amp; Single-CDB Arbitration Loop</text>
+    <text x="40" y="60" fill="#94A3B8" font-size="12">CPEN 315 / CPEN 733 — Project 5: Tomasulo on the Trotro Network | Fixed Priority: ADD1 > ADD2 > ADD3 > MUL1 > MUL2 > MUL3</text>
+
+    <!-- Subgraph 1: Instruction Fetch & Issue -->
+    <g transform="translate(30, 95)">
+        <rect x="0" y="0" width="210" height="240" rx="8" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="2" filter="url(#shadow)"/>
+        <rect x="0" y="0" width="210" height="35" rx="8" fill="#0EA5E9"/>
+        <path d="M 0 27 L 210 27 L 210 35 L 0 35 Z" fill="#0EA5E9"/>
+        <text x="15" y="23" fill="#FFFFFF" font-size="14" font-weight="bold">Instruction Queue &amp; Issue</text>
+        
+        <rect x="15" y="50" width="180" height="35" rx="4" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
+        <text x="25" y="72" fill="#0369A1" font-size="12" font-weight="bold">1. ADD.D F2, F4, F6</text>
+        
+        <rect x="15" y="95" width="180" height="35" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1"/>
+        <text x="25" y="117" fill="#334155" font-size="12">2. SUB.D F16, F8, F2</text>
+        
+        <rect x="15" y="140" width="180" height="35" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1"/>
+        <text x="25" y="162" fill="#334155" font-size="12">3. MUL.D F14, F2, F6</text>
+        
+        <rect x="15" y="185" width="180" height="35" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1"/>
+        <text x="25" y="207" fill="#334155" font-size="12">4. DIV.D F10, F14, F12</text>
+    </g>
+
+    <!-- Subgraph 2: Register File & Status Table (Qi) -->
+    <g transform="translate(265, 95)">
+        <rect x="0" y="0" width="270" height="240" rx="8" fill="#FEF3C7" stroke="#FCD34D" stroke-width="2" filter="url(#shadow)"/>
+        <rect x="0" y="0" width="270" height="35" rx="8" fill="#D97706"/>
+        <path d="M 0 27 L 270 27 L 270 35 L 0 35 Z" fill="#D97706"/>
+        <text x="15" y="23" fill="#FFFFFF" font-size="14" font-weight="bold">Register File &amp; Qi Table (F0..F31)</text>
+
+        <!-- Table Header -->
+        <rect x="15" y="48" width="240" height="25" fill="#F59E0B" rx="2"/>
+        <text x="30" y="65" fill="#FFFFFF" font-size="11" font-weight="bold">Reg</text>
+        <text x="90" y="65" fill="#FFFFFF" font-size="11" font-weight="bold">Value (V)</text>
+        <text x="170" y="65" fill="#FFFFFF" font-size="11" font-weight="bold">Qi (Producer Tag)</text>
+
+        <!-- Rows -->
+        <rect x="15" y="75" width="240" height="26" fill="#FFFFFF" stroke="#FDE68A"/>
+        <text x="30" y="92" fill="#78350F" font-size="11" font-weight="bold">F0</text>
+        <text x="90" y="92" fill="#451A03" font-size="11">0.00</text>
+        <text x="170" y="92" fill="#059669" font-size="11" font-weight="bold">TAG_NONE</text>
+
+        <rect x="15" y="103" width="240" height="26" fill="#FEF2F2" stroke="#FCA5A5"/>
+        <text x="30" y="120" fill="#78350F" font-size="11" font-weight="bold">F2</text>
+        <text x="90" y="120" fill="#451A03" font-size="11">-- (pending)</text>
+        <text x="170" y="120" fill="#DC2626" font-size="11" font-weight="bold">TAG_ADD1</text>
+
+        <rect x="15" y="131" width="240" height="26" fill="#FFFFFF" stroke="#FDE68A"/>
+        <text x="30" y="148" fill="#78350F" font-size="11" font-weight="bold">F4</text>
+        <text x="90" y="148" fill="#451A03" font-size="11">4.00</text>
+        <text x="170" y="148" fill="#059669" font-size="11" font-weight="bold">TAG_NONE</text>
+
+        <rect x="15" y="159" width="240" height="26" fill="#FFFFFF" stroke="#FDE68A"/>
+        <text x="30" y="176" fill="#78350F" font-size="11" font-weight="bold">F6</text>
+        <text x="90" y="176" fill="#451A03" font-size="11">2.00</text>
+        <text x="170" y="176" fill="#059669" font-size="11" font-weight="bold">TAG_NONE</text>
+
+        <rect x="15" y="187" width="240" height="26" fill="#F3E8FF" stroke="#D8B4FE"/>
+        <text x="30" y="204" fill="#78350F" font-size="11" font-weight="bold">F8</text>
+        <text x="90" y="204" fill="#451A03" font-size="11">-- (pending)</text>
+        <text x="170" y="204" fill="#7C3AED" font-size="11" font-weight="bold">TAG_MUL1</text>
+    </g>
+
+    <!-- Subgraph 3: FP Adder Block -->
+    <g transform="translate(560, 95)">
+        <rect x="0" y="0" width="560" height="270" rx="8" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2" filter="url(#shadow)"/>
+        <rect x="0" y="0" width="560" height="35" rx="8" fill="#059669"/>
+        <path d="M 0 27 L 560 27 L 560 35 L 0 35 Z" fill="#059669"/>
+        <text x="15" y="23" fill="#FFFFFF" font-size="14" font-weight="bold">FP Adder / Subtractor Pool (3 Reservation Stations | Latency = 2 Cycles)</text>
+
+        <!-- RS Table Header -->
+        <rect x="15" y="48" width="530" height="24" fill="#10B981" rx="2"/>
+        <text x="25" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Tag</text>
+        <text x="65" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Busy</text>
+        <text x="100" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Op</text>
+        <text x="145" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Dest</text>
+        <text x="190" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Vj</text>
+        <text x="240" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Vk</text>
+        <text x="290" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Qj</text>
+        <text x="350" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Qk</text>
+        <text x="410" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">State / Rem</text>
+
+        <!-- ADD1 Row -->
+        <rect x="15" y="74" width="530" height="28" fill="#FFFFFF" stroke="#A7F3D0"/>
+        <text x="25" y="92" fill="#065F46" font-size="10" font-weight="bold">ADD1</text>
+        <text x="70" y="92" fill="#047857" font-size="10" font-weight="bold">1</text>
+        <text x="100" y="92" fill="#047857" font-size="10">ADD.D</text>
+        <text x="150" y="92" fill="#047857" font-size="10" font-weight="bold">F2</text>
+        <text x="190" y="92" fill="#047857" font-size="10">4.00</text>
+        <text x="240" y="92" fill="#047857" font-size="10">2.00</text>
+        <text x="285" y="92" fill="#059669" font-size="10" font-weight="bold">TAG_NONE</text>
+        <text x="345" y="92" fill="#059669" font-size="10" font-weight="bold">TAG_NONE</text>
+        <text x="410" y="92" fill="#D97706" font-size="10" font-weight="bold">EXEC (1 cycle rem)</text>
+
+        <!-- ADD2 Row -->
+        <rect x="15" y="104" width="530" height="28" fill="#FFFFFF" stroke="#A7F3D0"/>
+        <text x="25" y="122" fill="#065F46" font-size="10" font-weight="bold">ADD2</text>
+        <text x="70" y="122" fill="#6B7280" font-size="10">0</text>
+        <text x="100" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="150" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="190" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="240" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="285" y="122" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="345" y="122" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="410" y="122" fill="#6B7280" font-size="10">IDLE</text>
+
+        <!-- ADD3 Row -->
+        <rect x="15" y="134" width="530" height="28" fill="#FFFFFF" stroke="#A7F3D0"/>
+        <text x="25" y="152" fill="#065F46" font-size="10" font-weight="bold">ADD3</text>
+        <text x="70" y="152" fill="#6B7280" font-size="10">0</text>
+        <text x="100" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="150" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="190" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="240" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="285" y="152" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="345" y="152" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="410" y="152" fill="#6B7280" font-size="10">IDLE</text>
+
+        <!-- FU Block -->
+        <rect x="150" y="185" width="260" height="60" rx="6" fill="#10B981" stroke="#047857" stroke-width="2"/>
+        <text x="175" y="210" fill="#FFFFFF" font-size="13" font-weight="bold">FP Adder Functional Unit Pipeline</text>
+        <text x="200" y="230" fill="#D1FAE5" font-size="11">Latency: 2 Cycles | Pipelined</text>
+    </g>
+
+    <!-- Subgraph 4: FP Multiplier Block -->
+    <g transform="translate(560, 385)">
+        <rect x="0" y="0" width="560" height="270" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="2" filter="url(#shadow)"/>
+        <rect x="0" y="0" width="560" height="35" rx="8" fill="#7C3AED"/>
+        <path d="M 0 27 L 560 27 L 560 35 L 0 35 Z" fill="#7C3AED"/>
+        <text x="15" y="23" fill="#FFFFFF" font-size="14" font-weight="bold">FP Multiplier / Divider Pool (3 Reservation Stations | Latency = 6 Cycles)</text>
+
+        <!-- RS Table Header -->
+        <rect x="15" y="48" width="530" height="24" fill="#8B5CF6" rx="2"/>
+        <text x="25" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Tag</text>
+        <text x="65" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Busy</text>
+        <text x="100" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Op</text>
+        <text x="145" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Dest</text>
+        <text x="190" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Vj</text>
+        <text x="240" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Vk</text>
+        <text x="290" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Qj</text>
+        <text x="350" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">Qk</text>
+        <text x="410" y="64" fill="#FFFFFF" font-size="10" font-weight="bold">State / Rem</text>
+
+        <!-- MUL1 Row -->
+        <rect x="15" y="74" width="530" height="28" fill="#FFFFFF" stroke="#C4B5FD"/>
+        <text x="25" y="92" fill="#5B21B6" font-size="10" font-weight="bold">MUL1</text>
+        <text x="70" y="92" fill="#6D28D9" font-size="10" font-weight="bold">1</text>
+        <text x="100" y="92" fill="#6D28D9" font-size="10">MUL.D</text>
+        <text x="150" y="92" fill="#6D28D9" font-size="10" font-weight="bold">F8</text>
+        <text x="190" y="92" fill="#DC2626" font-size="10">--</text>
+        <text x="240" y="92" fill="#6D28D9" font-size="10">3.00</text>
+        <text x="285" y="92" fill="#DC2626" font-size="10" font-weight="bold">TAG_ADD1</text>
+        <text x="345" y="92" fill="#059669" font-size="10" font-weight="bold">TAG_NONE</text>
+        <text x="410" y="92" fill="#DC2626" font-size="10" font-weight="bold">WAIT (Qj pending)</text>
+
+        <!-- MUL2 Row -->
+        <rect x="15" y="104" width="530" height="28" fill="#FFFFFF" stroke="#C4B5FD"/>
+        <text x="25" y="122" fill="#5B21B6" font-size="10" font-weight="bold">MUL2</text>
+        <text x="70" y="122" fill="#6B7280" font-size="10">0</text>
+        <text x="100" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="150" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="190" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="240" y="122" fill="#6B7280" font-size="10">--</text>
+        <text x="285" y="122" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="345" y="122" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="410" y="122" fill="#6B7280" font-size="10">IDLE</text>
+
+        <!-- MUL3 Row -->
+        <rect x="15" y="134" width="530" height="28" fill="#FFFFFF" stroke="#C4B5FD"/>
+        <text x="25" y="152" fill="#5B21B6" font-size="10" font-weight="bold">MUL3</text>
+        <text x="70" y="152" fill="#6B7280" font-size="10">0</text>
+        <text x="100" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="150" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="190" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="240" y="152" fill="#6B7280" font-size="10">--</text>
+        <text x="285" y="152" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="345" y="152" fill="#6B7280" font-size="10">TAG_NONE</text>
+        <text x="410" y="152" fill="#6B7280" font-size="10">IDLE</text>
+
+        <!-- FU Block -->
+        <rect x="150" y="185" width="260" height="60" rx="6" fill="#8B5CF6" stroke="#6D28D9" stroke-width="2"/>
+        <text x="165" y="210" fill="#FFFFFF" font-size="13" font-weight="bold">FP Multiplier Functional Unit Pipeline</text>
+        <text x="195" y="230" fill="#EDE9FE" font-size="11">Latency: 6 Cycles | Pipelined</text>
+    </g>
+
+    <!-- Subgraph 5: CDB & Arbitration Module -->
+    <g transform="translate(30, 385)">
+        <rect x="0" y="0" width="505" height="270" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2" filter="url(#shadow)"/>
+        <rect x="0" y="0" width="505" height="35" rx="8" fill="#EF4444"/>
+        <path d="M 0 27 L 505 27 L 505 35 L 0 35 Z" fill="#EF4444"/>
+        <text x="15" y="23" fill="#FFFFFF" font-size="14" font-weight="bold">Common Data Bus (CDB) &amp; Arbiter Block</text>
+
+        <!-- Arbiter Box -->
+        <rect x="20" y="50" width="465" height="95" rx="6" fill="#FFFFFF" stroke="#F87171" stroke-width="1.5"/>
+        <text x="35" y="73" fill="#991B1B" font-size="13" font-weight="bold">CDB Arbiter Module (1 Broadcast / Cycle)</text>
+        <text x="35" y="93" fill="#B91C1C" font-size="11">• Rule: Fixed Priority by RS Index (ADD1 > ADD2 > ADD3 > MUL1 > MUL2 > MUL3)</text>
+        <text x="35" y="111" fill="#B91C1C" font-size="11">• Winner: Drives CDB with tuple (Tag, Value, Dest) &amp; resets RS to IDLE</text>
+        <text x="35" y="129" fill="#B91C1C" font-size="11">• Loser: Stalls 1 cycle in WAIT_BROADCAST &amp; re-arbitrates on cycle N+1</text>
+
+        <!-- CDB Bus Line -->
+        <rect x="20" y="165" width="465" height="50" rx="6" fill="#DC2626" stroke="#991B1B" stroke-width="2"/>
+        <text x="120" y="195" fill="#FFFFFF" font-size="14" font-weight="bold">COMMON DATA BUS (CDB)</text>
+        <text x="130" y="210" fill="#FEE2E2" font-size="10">Broadcast Payload Tuple: (Tag, Value, Dest)</text>
+    </g>
+
+    <!-- Dataflow Lines & Connectors -->
+
+    <!-- Issue to RS Adder -->
+    <path d="M 240 180 L 560 180" fill="none" stroke="#0CA678" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <text x="380" y="172" fill="#047857" font-size="10" font-weight="bold">Dispatch (Adder RS)</text>
+
+    <!-- Issue to RS Mul -->
+    <path d="M 240 250 L 370 250 L 370 470 L 560 470" fill="none" stroke="#7950F2" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="400" y="462" fill="#5B21B6" font-size="10" font-weight="bold">Dispatch (Mul RS)</text>
+
+    <!-- FU Completion to Arbiter -->
+    <path d="M 710 340 L 710 365 L 270 365 L 270 435" fill="none" stroke="#047857" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <text x="590" y="360" fill="#047857" font-size="10" font-weight="bold">Adder Result Ready (Cycle N)</text>
+
+    <path d="M 710 630 L 710 670 L 270 670 L 270 600" fill="none" stroke="#6D28D9" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="590" y="665" fill="#6D28D9" font-size="10" font-weight="bold">Mul Result Ready (Cycle N)</text>
+
+    <!-- CDB Bus Broadcast Snooping Feedback -->
+    <!-- Snooping to RS Adder -->
+    <path d="M 250 550 L 250 710 L 1140 710 L 1140 230 L 1120 230" fill="none" stroke="#DC2626" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arrow-red)"/>
+    <text x="800" y="703" fill="#DC2626" font-size="11" font-weight="bold">CDB Snooping Feedback Loop (Match Qj/Qk -> Latch Vj/Vk &amp; Clear Tags)</text>
+
+    <!-- Snooping to RS Mul -->
+    <path d="M 1140 520 L 1120 520" fill="none" stroke="#DC2626" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arrow-red)"/>
+
+    <!-- Snooping to Register File -->
+    <path d="M 250 550 L 250 355 L 400 355 L 400 335" fill="none" stroke="#DC2626" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arrow-red)"/>
+    <text x="260" y="350" fill="#DC2626" font-size="10" font-weight="bold">Update RegFile &amp; Clear Qi</text>
+
+</svg>
