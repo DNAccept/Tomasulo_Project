@@ -163,31 +163,57 @@ static void init_state(void) {
 
 /* ---------------------------------------------------------------------
  * load_kernel()
- *   Replace this with a real loader reading the team's seeded kernel
- *   emitted by gen_tomasulo_kernel.py once available. For now, this
- *   sample kernel is deliberately constructed to force a THREE-WAY
- *   simultaneous CDB completion (exercising the Week 4 dual-CDB
- *   extension):
- *     I0 has no dependency and broadcasts first. I1 and I2 both READ
- *     I0's result (F2), so both become ready the instant I0 broadcasts
- *     and both begin executing on the very next cycle. I3 is issued
- *     one cycle later, by which time F2 is already resolved in the
- *     register file, so I3 ALSO begins executing immediately on issue
- *     -- landing on the exact same start cycle as I1 and I2. With
- *     identical ADD.D latency, I1, I2, and I3 all finish in the SAME
- *     cycle and fill all 3 Adder reservation stations simultaneously.
- *     I4 then depends on two of those results, so it also stalls on a
- *     structural hazard (no free Adder RS) until one frees up --
- *     showing the interaction between CDB contention and structural
- *     stalls.
+ *   Reads the team's seeded kernel (datasets/kernel_seed_42.s) generated
+ *   by gen_tomasulo_kernel.py. Loads initial register values and instructions.
+ *   If the file is not found, falls back to the embedded 5-instruction kernel.
  * ------------------------------------------------------------------- */
 static void load_kernel(void) {
+    const char *paths[] = {
+        "datasets/kernel_seed_42.s",
+        "../datasets/kernel_seed_42.s",
+        "kernel_seed_42.s",
+        NULL
+    };
+
+    FILE *f = NULL;
+    for (int i = 0; paths[i] != NULL; i++) {
+        f = fopen(paths[i], "r");
+        if (f) break;
+    }
+
+    if (f) {
+        program_len = 0;
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            int r;
+            double val;
+            if (sscanf(line, " # F%d = %lf", &r, &val) == 2 || sscanf(line, "# F%d = %lf", &r, &val) == 2) {
+                if (r >= 0 && r < NUM_REGS) reg_file[r] = val;
+                continue;
+            }
+
+            int id, dest, src1, src2;
+            char op_str[32];
+            if (sscanf(line, " %d [%*[^]]] %31s F%d, F%d, F%d", &id, op_str, &dest, &src1, &src2) == 5) {
+                OpType op = OP_ADDD;
+                if (strcmp(op_str, "MUL.D") == 0) op = OP_MULD;
+                else if (strcmp(op_str, "SUB.D") == 0) op = OP_SUBD;
+                else if (strcmp(op_str, "DIV.D") == 0) op = OP_DIVD;
+
+                program[program_len++] = (Instruction){ op, dest, src1, src2 };
+            }
+        }
+        fclose(f);
+        if (program_len > 0) return;
+    }
+
+    /* Fallback: embedded sample kernel */
     program_len = 0;
-    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/2,  /*s1*/4,  /*s2*/6  }; /* I0: no dep       */
-    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/10, /*s1*/2,  /*s2*/8  }; /* I1: dep on I0    */
-    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/16, /*s1*/2,  /*s2*/12 }; /* I2: dep on I0    */
-    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/22, /*s1*/2,  /*s2*/14 }; /* I3: F2 already resolved by issue time -> starts same cycle as I1/I2 */
-    program[program_len++] = (Instruction){ OP_SUBD, /*dest*/30, /*s1*/10, /*s2*/16 }; /* I4: dep on I1 and I2 */
+    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/2,  /*s1*/4,  /*s2*/6  };
+    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/10, /*s1*/2,  /*s2*/8  };
+    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/16, /*s1*/2,  /*s2*/12 };
+    program[program_len++] = (Instruction){ OP_ADDD, /*dest*/22, /*s1*/2,  /*s2*/14 };
+    program[program_len++] = (Instruction){ OP_SUBD, /*dest*/30, /*s1*/10, /*s2*/16 };
 }
 
 /* =======================================================================

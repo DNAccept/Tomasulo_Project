@@ -84,16 +84,24 @@ int parse_program_file(const char* filepath) {
     if (!f) return -1;
 
     int count = 0;
-    char line[128];
+    char line[256];
     while (fgets(line, sizeof(line), f) && count < MAX_INSTRUCTIONS) {
+        int r;
+        double val;
+        if (sscanf(line, " # F%d = %lf", &r, &val) == 2 || sscanf(line, "# F%d = %lf", &r, &val) == 2) {
+            if (r >= 0 && r < NUM_REGS) reg_file[r] = val;
+            continue;
+        }
+
         int id, dest, src1, src2;
-        char op_str[16], text[64];
-        if (sscanf(line, "%d %15s %d %d %d %[^\r\n]", &id, op_str, &dest, &src1, &src2, text) >= 5) {
+        char op_str[16];
+        if (sscanf(line, " %d [%*[^]]] %15s F%d, F%d, F%d", &id, op_str, &dest, &src1, &src2) == 5 ||
+            sscanf(line, "%d %15s %d %d %d", &id, op_str, &dest, &src1, &src2) == 5) {
             program[count].id = id;
             program[count].dest_reg = dest;
             program[count].src1_reg = src1;
             program[count].src2_reg = src2;
-            strncpy(program[count].text, text, sizeof(program[count].text));
+            snprintf(program[count].text, sizeof(program[count].text), "%s F%d, F%d, F%d", op_str, dest, src1, src2);
             program[count].issue_cycle = 0;
             program[count].exec_start_cycle = 0;
             program[count].exec_end_cycle = 0;
@@ -119,12 +127,20 @@ int main(int argc, char** argv) {
     printf("                     CPEN 315 / CPEN 733 — Project 5                                    \n");
     printf("========================================================================================\n");
 
-    const char* kernel_file = "datasets/trotro_kernel.txt";
+    const char* kernel_file = "datasets/kernel_seed_42.s";
     if (argc > 1) {
         kernel_file = argv[1];
     }
 
+    for (int r = 0; r < NUM_REGS; r++) {
+        reg_file[r] = (double)r * 1.25 + 2.0;
+        reg_pending_writer[r] = 0;
+    }
+
     num_instructions = parse_program_file(kernel_file);
+    if (num_instructions <= 0) {
+        num_instructions = parse_program_file("../datasets/kernel_seed_42.s");
+    }
     if (num_instructions <= 0) {
         printf("Note: Program file '%s' not found, running embedded default trotro route kernel.\n", kernel_file);
         InOrderInstruction default_kernel[8] = {
@@ -139,11 +155,6 @@ int main(int argc, char** argv) {
         };
         num_instructions = 8;
         memcpy(program, default_kernel, sizeof(default_kernel));
-    }
-
-    for (int r = 0; r < NUM_REGS; r++) {
-        reg_file[r] = (double)r * 1.25 + 2.0;
-        reg_pending_writer[r] = 0;
     }
 
     adder_fu.busy = false;
