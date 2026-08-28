@@ -1,0 +1,66 @@
+ilp_ratio_placeholder   = 0.6667;  % matches the demo kernel's ILP ratio
+avg_latency_placeholder = 4.0;     % rough average of ADD_D=2, MUL_D=6
+
+rs_counts  = 1:6;
+cdb_widths = 1:3;
+
+results = ipc_sensitivity_model(rs_counts, cdb_widths, ...
+    ilp_ratio_placeholder, avg_latency_placeholder);
+
+fprintf('IPC vs RS count (analytical, placeholder ILP ratio):\n');
+disp([results.rs_counts; results.ipc_vs_rs]');
+
+fprintf('IPC vs CDB width (analytical, placeholder ILP ratio):\n');
+disp([results.cdb_widths; results.ipc_vs_cdb]');
+
+% --- Ensure output folder exists ------------------------------------------
+fig_dir = fullfile('..', 'results', 'figures');
+if ~exist(fig_dir, 'dir')
+    mkdir(fig_dir);
+end
+
+% --- Figure 1: IPC vs. reservation-station count --------------------------
+fig1 = figure('Visible', 'off');
+plot(results.rs_counts, results.ipc_vs_rs, '-o', 'LineWidth', 1.5);
+xlabel('Reservation stations per functional-unit type');
+ylabel('IPC (analytical model)');
+title('IPC Sensitivity to Reservation-Station Count');
+grid on;
+saveas(fig1, fullfile(fig_dir, 'ipc_vs_rs_count_model.png'));
+close(fig1);
+
+% --- Figure 2: IPC vs. CDB width -------------------------------------------
+fig2 = figure('Visible', 'off');
+plot(results.cdb_widths, results.ipc_vs_cdb, '-s', 'LineWidth', 1.5);
+xlabel('CDB width (broadcasts/cycle)');
+ylabel('IPC (analytical model)');
+title('IPC Sensitivity to CDB Width');
+grid on;
+saveas(fig2, fullfile(fig_dir, 'ipc_vs_cdb_width_model.png'));
+close(fig2);
+
+fprintf('Saved %s\n', fullfile(fig_dir, 'ipc_vs_rs_count_model.png'));
+fprintf('Saved %s\n', fullfile(fig_dir, 'ipc_vs_cdb_width_model.png'));
+
+% ---------------------------------------------------------------------------
+function plot_measured_overlay(model_x, model_y, measured_x, measured_y, ...
+                                x_label, out_path)
+% PLOT_MEASURED_OVERLAY  Week 3 helper: overlay measured simulator points
+% on the analytical curve in one figure, as required by Sec. L.
+%
+%   plot_measured_overlay(results.rs_counts, results.ipc_vs_rs, ...
+%       measured_rs_counts, measured_ipc, ...
+%       'Reservation stations per functional-unit type', ...
+%       fullfile('..','results','figures','ipc_vs_rs_count_validated.png'));
+    fig = figure('Visible', 'off');
+    plot(model_x, model_y, '-', 'LineWidth', 1.5, 'DisplayName', 'Analytical model');
+    hold on;
+    plot(measured_x, measured_y, 'o', 'MarkerSize', 8, 'DisplayName', 'Measured (simulator)');
+    hold off;
+    xlabel(x_label);
+    ylabel('IPC');
+    legend('Location', 'best');
+    grid on;
+    saveas(fig, out_path);
+    close(fig);
+end

@@ -1,72 +1,174 @@
-% =========================================================================
-% ipc_sensitivity_model.m - Analytical IPC Sensitivity Model for Tomasulo
+clear; clc; close all;
+
+% ---------------------------------------------------------------------
+% 1. Load team-specific parameters from configs/ (Week 2 task)
+% ---------------------------------------------------------------------
+% Rule (configs/README.md): never hard-code seeds, RS counts, or
+% latencies -- always read them from configs/ so a reviewer can swap in
+% an unseen configuration and rerun.
+
+repo_root = fileparts(pwd);           % assumes this script is run from matlab/
+fu_lat_path   = fullfile(repo_root, 'configs', 'fu_latencies.json');
+rs_count_path = fullfile(repo_root, 'configs', 'rs_counts.json');
+
+if exist(fu_lat_path, 'file') && exist(rs_count_path, 'file')
+    fu = jsondecode(fileread(fu_lat_path));
+    rs = jsondecode(fileread(rs_count_path));
+    L_add = fu.ADD_D_latency_cycles;
+    L_mul = fu.MUL_D_latency_cycles;
+    N_add_baseline = numel(rs.adder_tags);
+    N_mul_baseline = numel(rs.multiplier_tags);
+    fprintf('Loaded configs: ADD latency=%d, MUL latency=%d, N_ADD=%d, N_MUL=%d\n', ...
+        L_add, L_mul, N_add_baseline, N_mul_baseline);
+else
+    % Fallback defaults (H&P illustrative figures) so the script still
+    % runs stand-alone in Week 1 before configs/ is finalised.
+    warning('configs/ not found relative to pwd -- using H&P baseline defaults.');
+    L_add = 2;
+    L_mul = 6;
+    N_add_baseline = 3;
+    N_mul_baseline = 3;
+end
+
+% Parallel-section ILP ratio: read from the generated kernel if present,
+% else fall back to a placeholder so the sweep still runs in Week 1.
+kernel_glob = dir(fullfile(repo_root, 'datasets', 'kernel_seed_*.json'));
+if ~isempty(kernel_glob)
+    kernel = jsondecode(fileread(fullfile(kernel_glob(1).folder, kernel_glob(1).name)));
+    ilp_ratio = kernel.ilp_stats.parallel_ilp_ratio;
+    fprintf('Loaded kernel %s: parallel ILP ratio = %.4f\n', kernel_glob(1).name, ilp_ratio);
+else
+    warning('No datasets/kernel_seed_*.json found yet -- using placeholder ILP ratio 0.6.');
+    ilp_ratio = 0.6;
+end
+
+cdb_width_baseline = 1;   % Project 5 §C: "1 broadcast/cycle assumed as baseline"
+
+% ---------------------------------------------------------------------
+% 2. Analytical IPC model
+% ---------------------------------------------------------------------
+% Reasoning (documented here for the report / defence -- Python/MATLAB
+% Lead "must justify the model's fit to measured data"):
 %
-% Course: CPEN 315 / CPEN 733 — Advanced Computer Architecture Systems & Design
-% Project 5: Tomasulo on the Trotro Network
-% =========================================================================
+%   Parallel-section rate (Little's Law): a functional-unit class with
+%   N reservation stations and per-op latency L can sustain at most
+%   N/L completions per cycle before the stations themselves become the
+%   bottleneck (structural hazard, Project 5 §G). Summed across the
+%   adder and multiplier classes, and capped by both the single-issue
+%   front end (1 instr/cycle) and the CDB's broadcast width:
+%
+%       parallel_ipc = min(N_add/L_add + N_mul/L_mul, cdb_width, 1)
+%
+%   Sequential-section rate: each instruction in the reduction chain is
+%   a true RAW dependency on the previous one, so it cannot start
+%   executing until the prior result has been produced AND broadcast.
+%   Approximate per-instruction latency = L_add + 1 (one cycle for the
+%   CDB broadcast/capture), giving:
+%
+%       sequential_ipc = 1 / (L_add + 1)
+%
+%   Combined IPC: total_instructions / total_cycles is a RATE, so the
+%   two phases combine as a *weighted harmonic mean* (weighted by the
+%   fraction of instructions in each phase), not a simple average:
+%
+%       ipc = 1 / ( ilp_ratio/parallel_ipc + (1-ilp_ratio)/sequential_ipc )
+%
+function ipc = tomasulo_ipc_model(N_add, N_mul, cdb_width, L_add, L_mul, ilp_ratio)
+    parallel_ipc   = min([N_add / L_add + N_mul / L_mul, cdb_width, 1]);
+    sequential_ipc = 1 / (L_add + 1);
+    ipc = 1 / (ilp_ratio / parallel_ipc + (1 - ilp_ratio) / sequential_ipc);
+end
 
-function [ipc_estimate, sensitivity_matrix] = ipc_sensitivity_model(N_add, N_mul, W_cdb)
-    if nargin < 1, N_add = 3; end
-    if nargin < 2, N_mul = 3; end
-    if nargin < 3, W_cdb = 1; end
+% ---------------------------------------------------------------------
+% 3. Sweep 1: IPC vs. reservation-station count (§L required plot)
+% ---------------------------------------------------------------------
+rs_counts = 1:8;
+ipc_vs_rs = zeros(size(rs_counts));
+for i = 1:numel(rs_counts)
+    n = rs_counts(i);
+    ipc_vs_rs(i) = tomasulo_ipc_model(n, n, cdb_width_baseline, L_add, L_mul, ilp_ratio);
+end
 
-    fprintf('========================================================================\n');
-    fprintf('    ANALYTICAL IPC SENSITIVITY MODEL — TROTRO NETWORK OPTIMIZATION      \n');
-    fprintf('========================================================================\n');
-    fprintf('Parameters: Adder RS = %d, Multiplier RS = %d, CDB Width = %d\n', N_add, N_mul, W_cdb);
+figure('Name', 'IPC vs Reservation-Station Count');
+plot(rs_counts, ipc_vs_rs, '-o', 'LineWidth', 1.8, 'MarkerFaceColor', 'b');
+hold on;
+yline(1.0, '--k', 'Issue-width limit (1 instr/cycle)');
+xlabel('Reservation stations per functional-unit type (N_{ADD} = N_{MUL} = N)');
+ylabel('IPC (instructions/cycle)');
+title(sprintf('Analytical IPC vs. RS Count (ILP ratio = %.2f, CDB width = %d)', ...
+    ilp_ratio, cdb_width_baseline));
+grid on;
 
-    % Workload Characteristics (trotro route-cost kernel)
-    L_add = 2;              % ADD.D / SUB.D execution latency (cycles)
-    L_mul = 6;              % MUL.D / DIV.D execution latency (cycles)
-    
-    f_add = 7.0 / 13.0;     % 7 Add/Sub ops out of 13 total instructions
-    f_mul = 6.0 / 13.0;     % 6 Mul/Div ops out of 13 total instructions
-    
-    % 1. Structural Functional Unit Throughput Limits
-    max_ipc_add = (N_add / L_add) / f_add;
-    max_ipc_mul = (N_mul / L_mul) / f_mul;
-    ipc_structural = min([1.0, max_ipc_add, max_ipc_mul]);
+% --- Overlay measured data once available (Week 3/4) -----------------
+measured = load_measured_points(repo_root);
+if ~isempty(measured)
+    scatter(measured.rs_count, measured.ipc, 60, 'r', 'filled', ...
+        'DisplayName', 'Measured (simulator)');
+    legend('Analytical model', 'Issue-width limit', 'Measured (simulator)', ...
+        'Location', 'southeast');
+else
+    legend('Analytical model', 'Issue-width limit', 'Location', 'southeast');
+    text(rs_counts(end)*0.55, ipc_vs_rs(1)*0.3, ...
+        {'No measured data yet.', 'Run analyze\_tomasulo\_trace.py at several', ...
+         'RS counts once the simulator exists (Week 3), then', ...
+         're-run this script to overlay measured points here.'}, ...
+        'FontSize', 8, 'Color', [0.4 0.4 0.4]);
+end
+saveas(gcf, fullfile(repo_root, 'results', 'figures', 'ipc_vs_rs_count.png'));
 
-    % 2. CDB Bus Bottleneck Limit
-    ipc_cdb = W_cdb;
+% ---------------------------------------------------------------------
+% 4. Sweep 2: IPC vs. CDB width (Level-3 "second CDB" extension, §I)
+% ---------------------------------------------------------------------
+cdb_widths = 1:3;
+ipc_vs_cdb = zeros(size(cdb_widths));
+for i = 1:numel(cdb_widths)
+    ipc_vs_cdb(i) = tomasulo_ipc_model(N_add_baseline, N_mul_baseline, ...
+        cdb_widths(i), L_add, L_mul, ilp_ratio);
+end
 
-    % 3. RAW Critical Path Constraint (13 instructions, critical path ~ 28 cycles)
-    critical_path_cycles = 28;
-    ipc_critical_path = 13.0 / critical_path_cycles;
+figure('Name', 'IPC vs CDB Width');
+bar(cdb_widths, ipc_vs_cdb, 0.5, 'FaceColor', [0.2 0.4 0.7]);
+xlabel('CDB width (broadcasts/cycle)');
+ylabel('IPC (instructions/cycle)');
+title(sprintf('Analytical IPC vs. CDB Width (N_{ADD}=%d, N_{MUL}=%d, ILP ratio=%.2f)', ...
+    N_add_baseline, N_mul_baseline, ilp_ratio));
+grid on;
+saveas(gcf, fullfile(repo_root, 'results', 'figures', 'ipc_vs_cdb_width.png'));
 
-    % Combined Analytical Estimate
-    ipc_estimate = min([ipc_structural, ipc_cdb, ipc_critical_path]);
+fprintf('\nSweep complete.\n');
+fprintf('IPC vs RS count : '); disp(ipc_vs_rs);
+fprintf('IPC vs CDB width: '); disp(ipc_vs_cdb);
 
-    fprintf('\nAnalytical Model Breakdown:\n');
-    fprintf('  Structural Adder Limit    : %.4f instructions/cycle\n', max_ipc_add);
-    fprintf('  Structural Multiplier Limit : %.4f instructions/cycle\n', max_ipc_mul);
-    fprintf('  CDB Width Bottleneck Limit : %.4f instructions/cycle\n', ipc_cdb);
-    fprintf('  RAW Critical Path Limit    : %.4f instructions/cycle\n', ipc_critical_path);
-    fprintf('  -----------------------------------------------------\n');
-    fprintf('  Predicted Analytical IPC   : %.4f instructions/cycle\n', ipc_estimate);
-
-    % Empirical Validation against C Simulator Data
-    c_sim_measured_ipc = 0.4643; % Measured from C simulator run on 13-inst kernel
-    error_pct = abs(ipc_estimate - c_sim_measured_ipc) / c_sim_measured_ipc * 100.0;
-    
-    fprintf('  Measured C Simulator IPC   : %.4f instructions/cycle\n', c_sim_measured_ipc);
-    fprintf('  Analytical Model Accuracy  : %.2f%% error vs empirical C sim\n', error_pct);
-
-    % Sensitivity Matrix over RS Counts (1..5) and CDB Width (1..3)
-    fprintf('\n--- IPC Sensitivity Matrix (Varying RS Count & CDB Width) ---\n');
-    fprintf('%-8s | %-12s | %-12s | %-12s\n', 'RS Count', 'CDB Width 1', 'CDB Width 2', 'CDB Width 3');
-    fprintf('-------------------------------------------------------------\n');
-
-    sensitivity_matrix = zeros(5, 3);
-    for rs = 1:5
-        for cdb_w = 1:3
-            s_add = (rs / L_add) / f_add;
-            s_mul = (rs / L_mul) / f_mul;
-            s_est = min([1.0, s_add, s_mul, double(cdb_w), ipc_critical_path]);
-            sensitivity_matrix(rs, cdb_w) = s_est;
-        end
-        fprintf('RS = %d    | %-12.4f | %-12.4f | %-12.4f\n', ...
-                rs, sensitivity_matrix(rs, 1), sensitivity_matrix(rs, 2), sensitivity_matrix(rs, 3));
+% ---------------------------------------------------------------------
+% Helper: load measured (rs_count, ipc) points once the team has run
+% analyze_tomasulo_trace.py at multiple reservation-station counts.
+% Expected convention: results/processed/ipc_summary_rsN.json for each
+% N tested, each containing metrics.ipc (written by
+% analyze_tomasulo_trace.py). Returns [] if none are found yet.
+% ---------------------------------------------------------------------
+function measured = load_measured_points(repo_root)
+    measured = [];
+    pattern = fullfile(repo_root, 'results', 'processed', 'ipc_summary_rs*.json');
+    files = dir(pattern);
+    if isempty(files)
+        return;
     end
-    fprintf('-------------------------------------------------------------\n');
+    rs_counts = [];
+    ipcs = [];
+    for i = 1:numel(files)
+        tok = regexp(files(i).name, 'ipc_summary_rs(\d+)\.json', 'tokens');
+        if isempty(tok)
+            continue;
+        end
+        n = str2double(tok{1}{1});
+        data = jsondecode(fileread(fullfile(files(i).folder, files(i).name)));
+        rs_counts(end+1) = n; %#ok<AGROW>
+        ipcs(end+1) = data.metrics.ipc; %#ok<AGROW>
+    end
+    if ~isempty(rs_counts)
+        [rs_counts, order] = sort(rs_counts);
+        ipcs = ipcs(order);
+        measured.rs_count = rs_counts;
+        measured.ipc = ipcs;
+    end
 end
