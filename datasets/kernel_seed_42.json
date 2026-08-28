@@ -1,0 +1,151 @@
+{
+  "team_seed": 42,
+  "num_legs": 4,
+  "description": "Trotro route-cost optimisation kernel: per-leg cost/fare are independent (parallel section), final total is a strict sequential reduction.",
+  "initial_registers": {
+    "F2": 8.21,
+    "F3": 1.04,
+    "F4": 2.83,
+    "F5": 3.84,
+    "F6": 2.1,
+    "F7": 4.03,
+    "F8": 10.87,
+    "F9": 1.13,
+    "F10": 3.27,
+    "F11": 1.81,
+    "F12": 1.33,
+    "F13": 3.52
+  },
+  "instructions": [
+    {
+      "id": 1,
+      "op": "MUL.D",
+      "dest": "F20",
+      "src1": "F2",
+      "src2": "F3",
+      "phase": "parallel",
+      "text": "MUL.D F20, F2, F3"
+    },
+    {
+      "id": 2,
+      "op": "ADD.D",
+      "dest": "F21",
+      "src1": "F20",
+      "src2": "F4",
+      "phase": "parallel",
+      "text": "ADD.D F21, F20, F4"
+    },
+    {
+      "id": 3,
+      "op": "MUL.D",
+      "dest": "F22",
+      "src1": "F5",
+      "src2": "F6",
+      "phase": "parallel",
+      "text": "MUL.D F22, F5, F6"
+    },
+    {
+      "id": 4,
+      "op": "ADD.D",
+      "dest": "F23",
+      "src1": "F22",
+      "src2": "F7",
+      "phase": "parallel",
+      "text": "ADD.D F23, F22, F7"
+    },
+    {
+      "id": 5,
+      "op": "MUL.D",
+      "dest": "F24",
+      "src1": "F8",
+      "src2": "F9",
+      "phase": "parallel",
+      "text": "MUL.D F24, F8, F9"
+    },
+    {
+      "id": 6,
+      "op": "ADD.D",
+      "dest": "F25",
+      "src1": "F24",
+      "src2": "F10",
+      "phase": "parallel",
+      "text": "ADD.D F25, F24, F10"
+    },
+    {
+      "id": 7,
+      "op": "MUL.D",
+      "dest": "F26",
+      "src1": "F11",
+      "src2": "F12",
+      "phase": "parallel",
+      "text": "MUL.D F26, F11, F12"
+    },
+    {
+      "id": 8,
+      "op": "ADD.D",
+      "dest": "F27",
+      "src1": "F26",
+      "src2": "F13",
+      "phase": "parallel",
+      "text": "ADD.D F27, F26, F13"
+    },
+    {
+      "id": 9,
+      "op": "ADD.D",
+      "dest": "F29",
+      "src1": "F21",
+      "src2": "F23",
+      "phase": "sequential",
+      "text": "ADD.D F29, F21, F23"
+    },
+    {
+      "id": 10,
+      "op": "ADD.D",
+      "dest": "F30",
+      "src1": "F29",
+      "src2": "F25",
+      "phase": "sequential",
+      "text": "ADD.D F30, F29, F25"
+    },
+    {
+      "id": 11,
+      "op": "ADD.D",
+      "dest": "F30",
+      "src1": "F30",
+      "src2": "F27",
+      "phase": "sequential",
+      "text": "ADD.D F30, F30, F27"
+    }
+  ],
+  "expected_final_registers": {
+    "F2": 8.21,
+    "F3": 1.04,
+    "F4": 2.83,
+    "F5": 3.84,
+    "F6": 2.1,
+    "F7": 4.03,
+    "F8": 10.87,
+    "F9": 1.13,
+    "F10": 3.27,
+    "F11": 1.81,
+    "F12": 1.33,
+    "F13": 3.52,
+    "F20": 8.5384,
+    "F21": 11.3684,
+    "F22": 8.064,
+    "F23": 12.094,
+    "F24": 12.2831,
+    "F25": 15.5531,
+    "F26": 2.4073,
+    "F27": 5.9273,
+    "F29": 23.4624,
+    "F30": 44.9428
+  },
+  "total_price_register": "F30",
+  "ilp_stats": {
+    "num_instructions": 11,
+    "num_parallel_section": 8,
+    "num_sequential_section": 3,
+    "parallel_ilp_ratio": 0.7273
+  }
+}

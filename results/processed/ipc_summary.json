@@ -1,0 +1,15 @@
+{
+  "metrics": {
+    "num_instructions": 4,
+    "total_cycles": 10,
+    "ipc": 0.4,
+    "reservation_station_occupancy_pct": {
+      "ADD1": 60.0,
+      "ADD2": 30.0,
+      "ADD3": 0.0,
+      "MUL1": 70.0,
+      "MUL2": 0.0
+    },
+    "cdb_broadcasts": 4
+  }
+}

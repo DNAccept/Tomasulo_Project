@@ -1,222 +1,240 @@
 import argparse
-import csv
 import json
 import random
+import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-CONFIGS_DIR = REPO_ROOT / "configs"
-DATASETS_DIR = REPO_ROOT / "datasets"
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 
-# Registers F0 is conventionally left as a constant/scratch zero register and
-# is not used as a leg destination, matching common Tomasulo teaching examples.
-FIRST_USABLE_REG = 1
-NUM_ARCH_REGISTERS = 32
+# Register file layout. F0 is conventionally left as the "always 0.0" /
+# scratch register and is never used as a destination here, mirroring
+# common ISA convention and keeping F0 free for the C team's own tests.
+FIRST_INPUT_REG = 2     # F2 upward reserved for inputs (distance/congestion/base_fare)
+FIRST_TEMP_REG = 20      # F20 upward reserved for per-leg cost/fare temporaries
+TOTAL_REG = 30            # F30 holds the final running total (sequential chain)
+MAX_REG = 31
 
 
-def load_json(path: Path) -> dict:
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Expected config file not found: {path}\n"
-            f"Make sure you're running this from inside the cloned repo."
+def load_seed(seed_file: Path) -> int:
+    """Read the team's assigned seed from configs/team_seed.json.
+
+    Fails loudly rather than silently defaulting, because a silently-wrong
+    seed breaks reproducibility for the whole team (Project 5 §G).
+    """
+    if not seed_file.exists():
+        sys.exit(
+            f"ERROR: seed file not found at {seed_file}\n"
+            "Ask the Project Manager for the instructor-assigned seed and "
+            "fill it into configs/team_seed.json first."
         )
-    with path.open() as f:
-        return json.load(f)
-
-
-def resolve_seed(cli_seed: int | None) -> int:
-    """Seed priority: --seed CLI override > configs/team_seed.json."""
-    if cli_seed is not None:
-        return cli_seed
-
-    seed_cfg = load_json(CONFIGS_DIR / "team_seed.json")
-    seed = seed_cfg.get("assigned_seed")
+    data = json.loads(seed_file.read_text())
+    seed = data.get("assigned_seed")
     if seed is None:
-        raise ValueError(
-            "configs/team_seed.json has assigned_seed = null.\n"
-            "Ask your Project Manager for the instructor-assigned seed and "
-            "fill it in (also fill team_number and date_assigned), then "
-            "rerun this script.\n"
-            "For local testing only, you can pass --seed <int> instead."
+        sys.exit(
+            f"ERROR: {seed_file} has \"assigned_seed\": null.\n"
+            "Fill in your team's instructor-assigned seed (an integer) "
+            "before generating the kernel."
         )
     return int(seed)
 
 
-def load_latencies() -> dict:
-    lat_cfg = load_json(CONFIGS_DIR / "fu_latencies.json")
-    return {
-        "ADD_D": lat_cfg["ADD_D_latency_cycles"],
-        "SUB_D": lat_cfg["SUB_D_latency_cycles"],
-        "MUL_D": lat_cfg["MUL_D_latency_cycles"],
-        "DIV_D": lat_cfg.get("DIV_D_latency_cycles"),
-    }
+def freg(n: int) -> str:
+    if n > MAX_REG:
+        raise ValueError(f"Register F{n} exceeds MAX_REG=F{MAX_REG}; reduce --legs.")
+    return f"F{n}"
 
+
+# ---------------------------------------------------------------------------
+# Kernel generation
+# ---------------------------------------------------------------------------
 
 def generate_kernel(seed: int, num_legs: int):
-    """
-    Returns (instructions, init_regs, meta) where:
-      instructions: list of dicts, one per instruction, in program order
-      init_regs:    dict {reg_index: float_value} for registers read before
-                    being produced by the kernel itself
-      meta:         dict of summary stats
+    """Build the instruction list, initial register values, and the
+    reference (in-order, sequential) final register values.
+
+    Because the dependency graph is a pure DAG with no register reuse
+    across legs, the *numerical* result is identical no matter what order
+    a correct out-of-order machine executes independent instructions in --
+    which is exactly the property that makes this a valid correctness
+    oracle for the C/C++ Lead's simulator (Project 5 §G "Functional"
+    requirement, §M "Expected Results").
     """
     rng = random.Random(seed)
 
-    instructions = []
-    init_regs = {}
-    inst_id = 1
+    initial_regs = {}   # register -> float value pre-loaded in the reg file
+    instructions = []    # ordered program (this IS the program order Tomasulo issues in)
+    inst_id = 0
 
-    # --- Parallel section: N independent legs ------------------------------
-    # Each leg i uses three fresh source registers (distance, rate, base_fare)
-    # and one fresh destination register for its cost, so no leg depends on
-    # another leg's result. This is the exploitable-ILP part of the kernel.
-    reg_cursor = FIRST_USABLE_REG
-    leg_cost_regs = []
+    def next_id():
+        nonlocal inst_id
+        inst_id += 1
+        return inst_id
 
-    for leg in range(num_legs):
-        if reg_cursor + 3 >= NUM_ARCH_REGISTERS:
-            raise ValueError(
-                f"num_legs={num_legs} needs more registers than the 32 "
-                f"available architectural registers support. Reduce --legs."
-            )
+    # --- Per-leg register assignment -------------------------------------
+    # 3 input registers per leg (distance, congestion, base_fare) + 1 temp
+    # (cost) + 1 temp (fare). Chosen to comfortably fit inside F2..F31 for
+    # num_legs up to ~5 with room to spare; the script errors clearly if a
+    # team asks for more legs than the register file can hold.
+    legs = []
+    for i in range(num_legs):
+        dist_reg = freg(FIRST_INPUT_REG + 3 * i)
+        cong_reg = freg(FIRST_INPUT_REG + 3 * i + 1)
+        fare_reg = freg(FIRST_INPUT_REG + 3 * i + 2)
+        cost_reg = freg(FIRST_TEMP_REG + 2 * i)
+        fareout_reg = freg(FIRST_TEMP_REG + 2 * i + 1)
+        legs.append((dist_reg, cong_reg, fare_reg, cost_reg, fareout_reg))
 
-        dist_reg, rate_reg, fare_reg, cost_reg = (
-            reg_cursor, reg_cursor + 1, reg_cursor + 2, reg_cursor + 3
-        )
-        reg_cursor += 4
+    # Seeded, but plausible, real-world-ish values (km, congestion multiplier,
+    # base fare in GHS) so the trace reads naturally at the defence.
+    for dist_reg, cong_reg, fare_reg, _, _ in legs:
+        initial_regs[dist_reg] = round(rng.uniform(1.5, 12.0), 2)     # km
+        initial_regs[cong_reg] = round(rng.uniform(1.0, 2.5), 2)      # congestion multiplier
+        initial_regs[fare_reg] = round(rng.uniform(2.0, 5.0), 2)      # GHS base fare
 
-        # Plausible-looking trotro leg parameters (km, cedis/km, flat fare).
-        distance_km = round(rng.uniform(1.5, 12.0), 2)
-        rate_per_km = round(rng.uniform(1.2, 3.5), 2)
-        base_fare = round(rng.uniform(2.0, 6.0), 2)
-
-        init_regs[dist_reg] = distance_km
-        init_regs[rate_reg] = rate_per_km
-        init_regs[fare_reg] = base_fare
-
-        # cost = distance * rate
+    # --- PARALLEL SECTION: independent MUL.D / ADD.D per leg -------------
+    # Instructions from *different* legs share no registers, so a
+    # Tomasulo machine can have all of them in flight at once, limited
+    # only by reservation-station count (Project 5 §L "Independent
+    # variables": reservation-station count, CDB width).
+    for dist_reg, cong_reg, fare_reg, cost_reg, fareout_reg in legs:
         instructions.append({
-            "inst_id": inst_id,
-            "mnemonic": "MUL.D",
-            "op_enum": "OP_MUL_D",
-            "dest_reg": cost_reg,
-            "src1_reg": dist_reg,
-            "src2_reg": rate_reg,
+            "id": next_id(), "op": "MUL.D",
+            "dest": cost_reg, "src1": dist_reg, "src2": cong_reg,
             "phase": "parallel",
-            "leg": leg,
+            "text": f"MUL.D {cost_reg}, {dist_reg}, {cong_reg}",
         })
-        inst_id += 1
-
-        # cost = cost + base_fare
         instructions.append({
-            "inst_id": inst_id,
-            "mnemonic": "ADD.D",
-            "op_enum": "OP_ADD_D",
-            "dest_reg": cost_reg,
-            "src1_reg": cost_reg,
-            "src2_reg": fare_reg,
+            "id": next_id(), "op": "ADD.D",
+            "dest": fareout_reg, "src1": cost_reg, "src2": fare_reg,
             "phase": "parallel",
-            "leg": leg,
+            "text": f"ADD.D {fareout_reg}, {cost_reg}, {fare_reg}",
         })
-        inst_id += 1
 
-        leg_cost_regs.append(cost_reg)
-
-    # --- Reduction section: strictly sequential accumulation ---------------
-    # total_reg accumulates leg costs one at a time; each ADD.D depends on
-    # the previous instruction's result, so this section has no ILP to
-    # exploit -- IPC on this section should approach 1.0 (see project
-    # brief, Sec. M, Expected Results).
-    total_reg = reg_cursor
-    reg_cursor += 1
-    init_regs[total_reg] = 0.0
-
-    prev_reg = total_reg
-    for cost_reg in leg_cost_regs:
+    # --- SEQUENTIAL SECTION: strict reduction chain -----------------------
+    # total = fare_0 ; total = total + fare_1 ; total = total + fare_2 ; ...
+    # Each instruction's src1 is the PREVIOUS instruction's dest, so this
+    # chain is inherently non-parallelisable -- IPC here should approach
+    # 1.0 even with unlimited reservation stations (Project 5 §M).
+    total_reg = freg(TOTAL_REG)
+    running_reg = legs[0][4]  # first leg's fareout register seeds the total
+    for k in range(1, num_legs):
+        fareout_reg = legs[k][4]
+        dest_reg = total_reg if k == num_legs - 1 else freg(FIRST_TEMP_REG + 2 * num_legs + k)
         instructions.append({
-            "inst_id": inst_id,
-            "mnemonic": "ADD.D",
-            "op_enum": "OP_ADD_D",
-            "dest_reg": total_reg,
-            "src1_reg": prev_reg,
-            "src2_reg": cost_reg,
-            "phase": "reduction",
-            "leg": None,
+            "id": next_id(), "op": "ADD.D",
+            "dest": dest_reg, "src1": running_reg, "src2": fareout_reg,
+            "phase": "sequential",
+            "text": f"ADD.D {dest_reg}, {running_reg}, {fareout_reg}",
         })
-        inst_id += 1
-        prev_reg = total_reg  # every step writes back into total_reg
+        running_reg = dest_reg
+    if num_legs == 1:
+        # Degenerate single-leg case: "total" is just that leg's fare.
+        total_reg = legs[0][4]
 
-    num_parallel = sum(1 for i in instructions if i["phase"] == "parallel")
-    num_reduction = sum(1 for i in instructions if i["phase"] == "reduction")
-    total = len(instructions)
+    # --- Reference (in-order) evaluation for correctness checking --------
+    reg_file = dict(initial_regs)
+    for instr in instructions:
+        a = reg_file[instr["src1"]]
+        b = reg_file[instr["src2"]]
+        reg_file[instr["dest"]] = (a * b) if instr["op"] == "MUL.D" else (a + b)
+    expected_final = {r: round(v, 6) for r, v in reg_file.items()}
 
-    meta = {
-        "seed": seed,
+    # --- ILP bookkeeping (Project 5 §K "known, team-specific ratio") -----
+    n_parallel = sum(1 for i in instructions if i["phase"] == "parallel")
+    n_sequential = sum(1 for i in instructions if i["phase"] == "sequential")
+    ilp_ratio = n_parallel / len(instructions)
+
+    kernel = {
+        "team_seed": seed,
         "num_legs": num_legs,
-        "total_instructions": total,
-        "num_parallel_instructions": num_parallel,
-        "num_reduction_instructions": num_reduction,
-        "ilp_ratio": round(num_parallel / total, 4),
-        "total_register_reg_used_for_sum": total_reg,
-        "functional_unit_latencies_cycles": load_latencies(),
-        "note": (
-            "ilp_ratio = independent (parallel-section) instructions / "
-            "total instructions. Higher ratio => more headroom for "
-            "Tomasulo's out-of-order issue to beat in-order issue."
-        ),
+        "description": "Trotro route-cost optimisation kernel: per-leg "
+                        "cost/fare are independent (parallel section), "
+                        "final total is a strict sequential reduction.",
+        "initial_registers": initial_regs,
+        "instructions": instructions,
+        "expected_final_registers": expected_final,
+        "total_price_register": total_reg,
+        "ilp_stats": {
+            "num_instructions": len(instructions),
+            "num_parallel_section": n_parallel,
+            "num_sequential_section": n_sequential,
+            "parallel_ilp_ratio": round(ilp_ratio, 4),
+        },
     }
+    return kernel
 
-    return instructions, init_regs, meta
+
+# ---------------------------------------------------------------------------
+# Output writers
+# ---------------------------------------------------------------------------
+
+def write_json(kernel: dict, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"kernel_seed_{kernel['team_seed']}.json"
+    path.write_text(json.dumps(kernel, indent=2))
+    return path
 
 
-def write_outputs(instructions, init_regs, meta):
-    DATASETS_DIR.mkdir(parents=True, exist_ok=True)
-
-    kernel_path = DATASETS_DIR / "team_kernel.csv"
-    with kernel_path.open("w", newline="") as f:
-        writer = csv.DictWriter(
-            f,
-            fieldnames=["inst_id", "mnemonic", "op_enum", "dest_reg",
-                        "src1_reg", "src2_reg", "phase", "leg"],
-        )
-        writer.writeheader()
-        writer.writerows(instructions)
-
-    init_regs_path = DATASETS_DIR / "team_kernel_init_regs.csv"
-    with init_regs_path.open("w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(["reg", "value"])
-        for reg in sorted(init_regs):
-            writer.writerow([f"F{reg}", init_regs[reg]])
-
-    meta_path = DATASETS_DIR / "team_kernel_meta.json"
-    with meta_path.open("w") as f:
-        json.dump(meta, f, indent=2)
-
-    return kernel_path, init_regs_path, meta_path
+def write_asm(kernel: dict, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"kernel_seed_{kernel['team_seed']}.s"
+    lines = []
+    lines.append(f"# Trotro route-optimisation kernel -- team seed {kernel['team_seed']}")
+    lines.append(f"# Generated by gen_tomasulo_kernel.py -- DO NOT HAND-EDIT")
+    lines.append(f"# {kernel['num_legs']} legs | "
+                 f"{kernel['ilp_stats']['num_instructions']} instructions | "
+                 f"parallel ILP ratio = {kernel['ilp_stats']['parallel_ilp_ratio']}")
+    lines.append("")
+    lines.append("# --- Initial register file ---")
+    for reg, val in kernel["initial_registers"].items():
+        lines.append(f"#   {reg} = {val}")
+    lines.append("")
+    lines.append("# --- Program (issue order) ---")
+    for instr in kernel["instructions"]:
+        tag = "P" if instr["phase"] == "parallel" else "S"
+        lines.append(f"{instr['id']:>3}  [{tag}]  {instr['text']}")
+    lines.append("")
+    lines.append("# --- Expected final register values (reference, in-order) ---")
+    for reg, val in kernel["expected_final_registers"].items():
+        if reg in kernel["initial_registers"]:
+            continue
+        lines.append(f"#   {reg} = {val}")
+    lines.append("")
+    lines.append(f"#   TOTAL PRICE -> {kernel['total_price_register']} = "
+                 f"{kernel['expected_final_registers'][kernel['total_price_register']]}")
+    path.write_text("\n".join(lines) + "\n")
+    return path
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=int, default=None,
-                         help="Override configs/team_seed.json (local testing only)")
-    parser.add_argument("--legs", type=int, default=6,
-                         help="Number of independent route legs in the "
-                              "parallel section (default: 6)")
+    parser = argparse.ArgumentParser(description="Generate the team's seeded Tomasulo kernel.")
+    parser.add_argument("--seed-file", type=Path,
+                         default=Path(__file__).resolve().parents[1] / "configs" / "team_seed.json",
+                         help="Path to configs/team_seed.json (default: ../configs/team_seed.json)")
+    parser.add_argument("--legs", type=int, default=4,
+                         help="Number of independent route legs (default: 4). "
+                              "Total instructions = 2*legs + (legs-1).")
+    parser.add_argument("--out-dir", type=Path,
+                         default=Path(__file__).resolve().parents[1] / "datasets",
+                         help="Output directory (default: ../datasets)")
     args = parser.parse_args()
 
-    seed = resolve_seed(args.seed)
-    instructions, init_regs, meta = generate_kernel(seed, args.legs)
-    kernel_path, init_regs_path, meta_path = write_outputs(instructions, init_regs, meta)
+    seed = load_seed(args.seed_file)
+    kernel = generate_kernel(seed, args.legs)
 
-    print(f"Generated kernel for seed={seed}, legs={args.legs}")
-    print(f"  {meta['total_instructions']} instructions "
-          f"({meta['num_parallel_instructions']} parallel, "
-          f"{meta['num_reduction_instructions']} reduction), "
-          f"ILP ratio = {meta['ilp_ratio']}")
-    print(f"  Wrote {kernel_path}")
-    print(f"  Wrote {init_regs_path}")
-    print(f"  Wrote {meta_path}")
+    json_path = write_json(kernel, args.out_dir)
+    asm_path = write_asm(kernel, args.out_dir)
+
+    stats = kernel["ilp_stats"]
+    print(f"Generated kernel for seed {seed} ({args.legs} legs)")
+    print(f"  Instructions       : {stats['num_instructions']}")
+    print(f"  Parallel section    : {stats['num_parallel_section']}")
+    print(f"  Sequential section  : {stats['num_sequential_section']}")
+    print(f"  Parallel ILP ratio  : {stats['parallel_ilp_ratio']}")
+    print(f"  Wrote               : {json_path}")
+    print(f"  Wrote               : {asm_path}")
 
 
 if __name__ == "__main__":
