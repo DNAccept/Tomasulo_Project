@@ -1,0 +1,79 @@
+digraph TomasuloDatapath {
+    rankdir=LR;
+    fontname="Helvetica,Arial,sans-serif";
+    node [fontname="Helvetica,Arial,sans-serif", fontSize=11, shape=record, style=filled, fillcolor="#F8F9FA", color="#343A40"];
+    edge [fontname="Helvetica,Arial,sans-serif", fontSize=9, color="#495057"];
+    
+    label = "Tomasulo Microarchitecture Datapath & Dual-CDB Arbitration Loop
+CPEN 315 / CPEN 733 — Project 5: Tomasulo on the Trotro Network";
+    labelloc = "t";
+    fontsize = 14;
+
+    subgraph cluster_issue {
+        label = "Instruction Fetch & Issue Unit";
+        style = filled;
+        fillcolor = "#E9ECEF";
+        color = "#ADB5BD";
+        inst_queue [label="<f0> Instruction Queue | {ADD.D | SUB.D | MUL.D | DIV.D}", fillcolor="#D0EBFF", color="#1C7ED6"];
+    }
+
+    subgraph cluster_regfile {
+        label = "Register File & Status Table (Qi)";
+        style = filled;
+        fillcolor = "#E9ECEF";
+        color = "#ADB5BD";
+        reg_table [label="Register File (F0..F31) | { Reg | Value | Qi (Producer Tag) } | { F0 | val0 | -1 } | { F2 | 5.00 | -1 } | { F4 | 2.00 | -1 } | { F10 | val10 | Tag 1 (ADD2) } | { ... | ... | ... }", fillcolor="#FFF3BF", color="#F59F00"];
+    }
+
+    subgraph cluster_adder {
+        label = "FP Adder / Subtractor (NUM_ADD_RS = 3 | ADD_LATENCY = 2)";
+        style = filled;
+        fillcolor = "#E6FCF5";
+        color = "#20C997";
+        rs_adder [label="Adder Reservation Stations | { Tag | Busy | Op | Dest | Vj | Vk | Qj | Qk | Status } | { <add0> Tag 0 | 1 | ADD.D | F22 | 5.0 | 10.0 | -1 | -1 | RESULT READY } | { <add1> Tag 1 | 1 | ADD.D | F10 | 5.0 | 1.0 | -1 | -1 | RESULT READY } | { <add2> Tag 2 | 1 | ADD.D | F16 | 5.0 | 4.0 | -1 | -1 | DEFERRED }", fillcolor="#E6FCF5", color="#0CA678"];
+        fu_adder [label="FP Adder FU Pipeline
+(ADD_LATENCY = 2 Cycles)", shape=box, style="filled,bold", fillcolor="#63E6BE", color="#099268"];
+    }
+
+    subgraph cluster_multiplier {
+        label = "FP Multiplier / Divider (NUM_MUL_RS = 2 | MUL_LATENCY = 6)";
+        style = filled;
+        fillcolor = "#F3F0FF";
+        color = "#845EF7";
+        rs_mul [label="Multiplier Reservation Stations | { Tag | Busy | Op | Dest | Vj | Vk | Qj | Qk | Status } | { <mul0> Tag 3 | 0 | -- | -- | -- | -- | -1 | -1 | IDLE } | { <mul1> Tag 4 | 0 | -- | -- | -- | -- | -1 | -1 | IDLE }", fillcolor="#F3F0FF", color="#7950F2"];
+        fu_mul [label="FP Multiplier FU Pipeline
+(MUL_LATENCY = 6 Cycles)", shape=box, style="filled,bold", fillcolor="#B197FC", color="#6741D9"];
+    }
+
+    subgraph cluster_cdb {
+        label = "Dual Common Data Bus (CDB) & Arbiter Block";
+        style = filled;
+        fillcolor = "#FFE3E3";
+        color = "#FF8787";
+        arbiter [label="Multi-CDB Arbiter
+(active_cdb_count = 1 or 2)
+[Fixed Priority: Class (Adder > Mul) then Tag Index]", shape=hexagon, style="filled,bold", fillcolor="#FFC9C9", color="#E03131"];
+        cdb_bus1 [label="CDB CHANNEL 1 (CDB1)
+(Tag, Value, Dest)", shape=ellipse, style="filled,bold", fillcolor="#FF8787", fontcolor="#FFFFFF", color="#C92A2A"];
+        cdb_bus2 [label="CDB CHANNEL 2 (CDB2)
+(Dual Broadcast Extension)", shape=ellipse, style="filled,bold", fillcolor="#E03131", fontcolor="#FFFFFF", color="#991B1B"];
+    }
+
+    inst_queue -> reg_table [label="Read Operands / Tags", style=dashed, color="#495057"];
+    inst_queue -> rs_adder:add0 [label="Dispatch Inst", color="#0CA678"];
+    inst_queue -> rs_mul:mul0 [label="Dispatch Inst", color="#7950F2"];
+
+    rs_adder -> fu_adder [label="Operands Ready", color="#099268", weight=2];
+    rs_mul -> fu_mul [label="Operands Ready", color="#6741D9", weight=2];
+
+    fu_adder -> arbiter [label="Adder Results Ready (Cycle N)", color="#099268"];
+    fu_mul -> arbiter [label="Mul Results Ready (Cycle N)", color="#6741D9"];
+
+    arbiter -> cdb_bus1 [label="Winner 1 Drives CDB1", color="#E03131", penwidth=2];
+    arbiter -> cdb_bus2 [label="Winner 2 Drives CDB2 (If active_cdb_count=2)", color="#991B1B", penwidth=2];
+    arbiter -> rs_adder:add2 [label="Deferred Station Holds Result & Re-arbitrates", style=dotted, color="#E03131"];
+
+    cdb_bus1 -> rs_adder [label="Dual-CDB Snooping Feedback Loop", color="#C92A2A", penwidth=2];
+    cdb_bus2 -> rs_adder [color="#C92A2A", penwidth=2];
+    cdb_bus1 -> reg_table [label="Update RegFile & Clear Qi", color="#C92A2A", penwidth=2];
+}
