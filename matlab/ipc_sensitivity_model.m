@@ -1,10 +1,3 @@
-% =========================================================================
-% ipc_sensitivity_model.m - Analytical IPC Sensitivity Model for Tomasulo
-%
-% Course: CPEN 315 / CPEN 733 — Advanced Computer Architecture Systems & Design
-% Project 5: Tomasulo on the Trotro Network
-% =========================================================================
-
 function [ipc_estimate, sensitivity_matrix] = ipc_sensitivity_model(N_add, N_mul, W_cdb)
     if nargin < 1, N_add = 3; end
     if nargin < 2, N_mul = 3; end

@@ -1,31 +1,3 @@
-% run_ipc_sensitivity_demo.m
-%
-% Course: CPEN 315 / CPEN 733 -- Advanced Computer Architecture Systems and Design
-% Project 5: Tomasulo on the Trotro Network
-% Owner: Python/MATLAB Data & Analysis Lead
-%
-% WHAT THIS DOES (Week 1)
-%   Calls ipc_sensitivity_model.m with placeholder values so you can prove
-%   the model + plotting pipeline runs end-to-end today, and saves the two
-%   required figures into results/figures/:
-%     - ipc_vs_rs_count_model.png
-%     - ipc_vs_cdb_width_model.png
-%
-% WEEK 3 TODO
-%   Replace the placeholder ilp_ratio/avg_latency below with the real
-%   values from datasets/team_kernel_meta.json, and call
-%   plot_measured_overlay() (bottom of this file) with your actual
-%   measured (rs_count, ipc) and (cdb_width, ipc) points from
-%   results/processed/ so the analytical curve and measured points appear
-%   on the same figure, as required by Sec. L.
-%
-% Run from the repository root:
-%   >> cd matlab
-%   >> run_ipc_sensitivity_demo
-
-% --- Week 1 placeholder values -------------------------------------------
-% TODO (Week 3): read these from ../datasets/team_kernel_meta.json and
-% ../configs/fu_latencies.json instead of hard-coding them here.
 ilp_ratio_placeholder   = 0.6667;  % matches the demo kernel's ILP ratio
 avg_latency_placeholder = 4.0;     % rough average of ADD_D=2, MUL_D=6
 
