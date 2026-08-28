@@ -1,0 +1,16 @@
+cycle,event,tag,op,dest,value,add_busy,mul_busy,ipc_so_far
+1,issue,0,ADD.D,2,0.0000,1,0,1.0000
+2,issue,1,ADD.D,10,0.0000,2,0,1.0000
+3,issue,2,ADD.D,16,0.0000,3,0,1.0000
+3,exec_done,0,ADD.D,2,5.0000,3,0,1.0000
+3,broadcast,0,ADD.D,2,5.0000,3,0,1.0000
+4,issue,0,ADD.D,22,0.0000,3,0,1.0000
+6,exec_done,0,ADD.D,22,15.0000,3,0,0.6667
+6,exec_done,1,ADD.D,10,6.0000,3,0,0.6667
+6,exec_done,2,ADD.D,16,9.0000,3,0,0.6667
+6,broadcast,0,ADD.D,22,15.0000,3,0,0.6667
+7,issue,0,SUB.D,30,0.0000,3,0,0.7143
+7,broadcast,1,ADD.D,10,6.0000,3,0,0.7143
+8,broadcast,2,ADD.D,16,9.0000,2,0,0.6250
+11,exec_done,0,SUB.D,30,-3.0000,1,0,0.4545
+11,broadcast,0,SUB.D,30,-3.0000,1,0,0.4545
