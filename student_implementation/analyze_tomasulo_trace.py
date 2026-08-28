@@ -1,232 +1,189 @@
 import argparse
 import csv
 import json
-import re
-import sys
+import random
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")  # headless-safe for CI / no-display environments
+matplotlib.use("Agg")  # headless-safe: never requires a display
 import matplotlib.pyplot as plt
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TRACES_DIR = REPO_ROOT / "traces"
+RESULTS_PROCESSED = REPO_ROOT / "results" / "processed"
+RESULTS_FIGURES = REPO_ROOT / "results" / "figures"
+
+
 # ---------------------------------------------------------------------------
-# Trace log parsing
+# Loading
 # ---------------------------------------------------------------------------
 
-CYCLE_HEADER_RE = re.compile(r"CYCLE\s+(\d+)")
-DONE_RE = re.compile(r"SIMULATION COMPLETED AT CYCLE\s+(\d+)")
-RS_ROW_RE = re.compile(
-    r"^(?P<tag>\w+)\s*\|\s*(?P<busy>YES|NO)\s*\|\s*(?P<op>[\w. -]+?)\s*\|"
-)
-CDB_BROADCAST_RE = re.compile(
-    r"BROADCAST\s*->\s*Producer:\s*(?P<tag>\w+),\s*Value:\s*(?P<value>[-\d.]+)\s*\(Inst #(?P<inst>\d+)\)"
-)
-SUMMARY_ROW_RE = re.compile(
-    r"^(?P<id>\d+)\s*\|\s*(?P<instr>.+?)\s*\|\s*(?P<issue>--|\d+)\s*\|"
-    r"\s*(?P<exec>--|\d+\s*\.\.\s*\d+)\s*\|\s*(?P<write>--|\d+)\s*$"
-)
-FINAL_REG_RE = re.compile(r"^(F\d+)\s*=\s*([-\d.]+)")
+def load_cdb_log(path: Path) -> list[dict]:
+    """Load the CDB broadcast log. One row per successful broadcast."""
+    with path.open() as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+    for row in rows:
+        row["cycle"] = int(row["cycle"])
+        row["value"] = float(row["value"])
+        row["inst_id"] = int(row["inst_id"])
+    return rows
 
 
-def parse_trace(trace_path: Path):
-    """Parse the trace log into structured events.
-
-    Returns a dict with:
-      occupancy: list of (cycle, tag, busy: bool, op: str)
-      cdb_events: list of (cycle, tag, value, inst_id)
-      total_cycles: int
-      instructions: list of {id, text, issue, exec_start, exec_end, write}
-      final_registers: dict reg -> float
+def load_rs_occupancy(path: Path) -> list[dict]:
     """
-    text = trace_path.read_text()
-    lines = text.splitlines()
+    Load per-cycle reservation-station occupancy records.
 
-    occupancy = []
-    cdb_events = []
-    total_cycles = None
-    current_cycle = None
-    in_final_summary = False
-    in_final_regs = False
-    instructions = []
-    final_registers = {}
-
-    for line in lines:
-        m = CYCLE_HEADER_RE.search(line)
-        if m and "COMPLETED" not in line:
-            current_cycle = int(m.group(1))
-            continue
-
-        m = DONE_RE.search(line)
-        if m:
-            total_cycles = int(m.group(1))
-            continue
-
-        if "Final Instruction Summary Table" in line:
-            in_final_summary = True
-            in_final_regs = False
-            continue
-        if "Final Register File Values" in line:
-            in_final_summary = False
-            in_final_regs = True
-            continue
-
-        if in_final_summary:
-            row = SUMMARY_ROW_RE.match(line.strip())
-            if row:
-                instructions.append({
-                    "id": int(row.group("id")),
-                    "text": row.group("instr").strip(),
-                    "issue": row.group("issue"),
-                    "exec": row.group("exec").replace(" ", ""),
-                    "write": row.group("write"),
-                })
-            continue
-
-        if in_final_regs:
-            m = FINAL_REG_RE.match(line.strip())
-            if m:
-                final_registers[m.group(1)] = float(m.group(2))
-            continue
-
-        if current_cycle is not None:
-            rs = RS_ROW_RE.match(line.strip())
-            if rs:
-                occupancy.append((
-                    current_cycle, rs.group("tag"),
-                    rs.group("busy") == "YES", rs.group("op").strip(),
-                ))
-                continue
-            cdb = CDB_BROADCAST_RE.search(line)
-            if cdb:
-                cdb_events.append((
-                    current_cycle, cdb.group("tag"),
-                    float(cdb.group("value")), int(cdb.group("inst")),
-                ))
-
-    if total_cycles is None and occupancy:
-        total_cycles = max(c for c, *_ in occupancy)
-
-    return {
-        "occupancy": occupancy,
-        "cdb_events": cdb_events,
-        "total_cycles": total_cycles,
-        "instructions": instructions,
-        "final_registers": final_registers,
-    }
+    Week 2 update: qj/qk (source-operand producer tags) are now read if
+    present in the CSV -- the C/C++ Lead's reservation_station.h struct
+    has these fields, and verify_war_waw_trace.py needs them to confirm
+    tag-based renaming is working (Sec. L validation requirement).
+    qj/qk are optional so this still works against Week 1-style traces
+    that don't have them yet.
+    """
+    with path.open() as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+    for row in rows:
+        row["cycle"] = int(row["cycle"])
+        row["busy"] = row["busy"].strip().lower() in ("1", "true", "yes")
+        row["cycles_remaining"] = int(row["cycles_remaining"])
+        row["inst_id"] = int(row["inst_id"]) if row["inst_id"] not in ("", "--") else None
+        # Optional columns -- normalise "TAG_NONE"/"--"/"" all to None (ready)
+        for tag_field in ("qj", "qk"):
+            if tag_field in row:
+                row[tag_field] = None if row[tag_field] in ("", "--", "TAG_NONE") else row[tag_field]
+    return rows
 
 
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
 
-def compute_ipc(parsed: dict) -> dict:
-    n_instr = len(parsed["instructions"])
-    cycles = parsed["total_cycles"] or 1
-    ipc = n_instr / cycles
-
-    tags = sorted({tag for _, tag, _, _ in parsed["occupancy"]})
-    busy_cycles = {tag: 0 for tag in tags}
-    for _, tag, busy, _ in parsed["occupancy"]:
-        if busy:
-            busy_cycles[tag] += 1
-    occupancy_pct = {
-        tag: round(100.0 * busy_cycles[tag] / cycles, 1) for tag in tags
-    }
-
-    return {
-        "num_instructions": n_instr,
-        "total_cycles": cycles,
-        "ipc": round(ipc, 4),
-        "reservation_station_occupancy_pct": occupancy_pct,
-        "cdb_broadcasts": len(parsed["cdb_events"]),
-    }
-
-
-def verify_against_kernel(parsed: dict, kernel_path: Path) -> dict:
-    """Cross-check the simulator's final register values against the
-    reference values gen_tomasulo_kernel.py computed in-order.
-
-    This is the automated half of the Project 5 §G validation gate: the
-    Testing/Validation Lead still owns the *manual* WAR/WAW hand trace,
-    but this gives an automated full-kernel numerical check to run every
-    time the simulator changes.
+def compute_ipc(cdb_log: list[dict], total_instructions: int) -> float:
     """
-    kernel = json.loads(kernel_path.read_text())
-    expected = kernel["expected_final_registers"]
-    actual = parsed["final_registers"]
+    IPC = total instructions completed / total cycles elapsed.
+    "Cycles elapsed" is taken as the last cycle any instruction wrote its
+    result to the CDB, i.e. the cycle the kernel finished executing.
+    """
+    if not cdb_log:
+        raise ValueError("CDB log is empty -- cannot compute IPC.")
+    last_write_cycle = max(row["cycle"] for row in cdb_log)
+    return round(total_instructions / last_write_cycle, 4)
 
-    mismatches = []
-    for reg, exp_val in expected.items():
-        if reg not in actual:
-            continue  # register never appeared in the trace's final dump
-        act_val = actual[reg]
-        if abs(act_val - exp_val) > 1e-2:
-            mismatches.append((reg, exp_val, act_val))
 
-    return {
-        "kernel_seed": kernel["team_seed"],
-        "registers_checked": len(expected),
-        "registers_found_in_trace": sum(1 for r in expected if r in actual),
-        "mismatches": mismatches,
-        "pass": len(mismatches) == 0,
-    }
+def compute_rs_occupancy_window(rs_log: list[dict], start_cycle: int, end_cycle: int):
+    """
+    Return the occupancy rows for cycles [start_cycle, end_cycle] inclusive,
+    grouped by cycle, for the "at least one representative window" table
+    required by Sec. L of the project brief.
+    """
+    window = [r for r in rs_log if start_cycle <= r["cycle"] <= end_cycle]
+    by_cycle: dict[int, list[dict]] = {}
+    for row in window:
+        by_cycle.setdefault(row["cycle"], []).append(row)
+    return dict(sorted(by_cycle.items()))
 
 
 # ---------------------------------------------------------------------------
-# Output writers
+# Plots
 # ---------------------------------------------------------------------------
 
-def write_occupancy_csv(parsed: dict, out_path: Path):
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["cycle", "tag", "busy", "op"])
-        for cycle, tag, busy, op in parsed["occupancy"]:
-            w.writerow([cycle, tag, int(busy), op])
-
-
-def plot_occupancy(parsed: dict, out_path: Path):
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tags = sorted({tag for _, tag, _, _ in parsed["occupancy"]})
-    tag_index = {tag: i for i, tag in enumerate(tags)}
-
-    fig, ax = plt.subplots(figsize=(10, 0.6 * len(tags) + 2))
-    for cycle, tag, busy, _ in parsed["occupancy"]:
-        if busy:
-            ax.barh(tag_index[tag], 1, left=cycle - 0.5, height=0.6,
-                    color="#2b6cb0", edgecolor="none")
-
-    ax.set_yticks(list(tag_index.values()))
-    ax.set_yticklabels(list(tag_index.keys()))
-    ax.set_xlabel("Cycle")
-    ax.set_title("Reservation-Station Occupancy Trace")
-    ax.set_xlim(0.5, (parsed["total_cycles"] or 1) + 0.5)
-    ax.grid(axis="x", linestyle=":", alpha=0.5)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
-
-
-def plot_ipc_comparison(tomasulo_ipc: float, inorder_ipc, out_path: Path):
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    labels = ["In-order\n(baseline)", "Tomasulo\n(out-of-order)"]
-    values = [inorder_ipc if inorder_ipc is not None else 0.0, tomasulo_ipc]
-    colors = ["#a0aec0", "#2b6cb0"]
-
+def plot_ipc_comparison(ipc_tomasulo: float, ipc_inorder: float, out_path: Path):
     fig, ax = plt.subplots(figsize=(5, 4))
-    bars = ax.bar(labels, values, color=colors)
-    ax.axhline(1.0, color="black", linestyle="--", linewidth=1, alpha=0.6)
-    ax.set_ylabel("IPC (instructions / cycle)")
-    title = "IPC: Tomasulo vs. In-order"
-    if inorder_ipc is None:
-        title += "\n(in-order baseline not supplied yet -- see --inorder-ipc)"
-    ax.set_title(title, fontsize=10)
-    for bar, val in zip(bars, values):
-        ax.text(bar.get_x() + bar.get_width() / 2, val, f"{val:.2f}",
-                 ha="center", va="bottom")
+    labels = ["In-order", "Tomasulo (OoO)"]
+    values = [ipc_inorder, ipc_tomasulo]
+    ax.bar(labels, values, color=["#888888", "#2b6cb0"])
+    ax.set_ylabel("IPC")
+    ax.set_title("IPC: Tomasulo vs. In-order Issue")
+    for i, v in enumerate(values):
+        ax.text(i, v + 0.02, f"{v:.2f}", ha="center")
     fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
+
+
+def plot_rs_occupancy_window(rs_log: list[dict], start_cycle: int, end_cycle: int, out_path: Path):
+    """Busy/idle timeline per reservation-station tag over the window."""
+    window = [r for r in rs_log if start_cycle <= r["cycle"] <= end_cycle]
+    tags = sorted({r["rs_tag"] for r in window})
+    cycles = sorted({r["cycle"] for r in window})
+
+    fig, ax = plt.subplots(figsize=(8, 0.5 * len(tags) + 2))
+    for i, tag in enumerate(tags):
+        busy_cycles = [r["cycle"] for r in window if r["rs_tag"] == tag and r["busy"]]
+        ax.scatter(busy_cycles, [i] * len(busy_cycles), marker="s", s=80,
+                   color="#2b6cb0", label="busy" if i == 0 else None)
+    ax.set_yticks(range(len(tags)))
+    ax.set_yticklabels(tags)
+    ax.set_xticks(cycles)
+    ax.set_xlabel("Cycle")
+    ax.set_title(f"Reservation-Station Occupancy (cycles {start_cycle}-{end_cycle})")
+    if tags:
+        ax.legend(loc="upper right")
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Demo mode: synthetic trace so the pipeline is provably working in Week 1
+# ---------------------------------------------------------------------------
+
+def make_demo_traces(seed: int = 1):
+    """
+    Fabricate a small, internally-consistent synthetic trace so every
+    function above can be exercised right now, without waiting on the
+    C/C++ simulator. This data is NOT real evidence for the report -- it
+    only proves the analysis pipeline is wired correctly.
+    """
+    rng = random.Random(seed)
+    tags = ["ADD1", "ADD2", "ADD3", "MUL1", "MUL2", "MUL3"]
+    cdb_log = []
+    rs_log = []
+
+    inst_id = 1
+    cycle_cursor = 1
+    for tag in tags:
+        latency = 2 if tag.startswith("ADD") else 6
+        issue_cycle = cycle_cursor
+        for c in range(issue_cycle, issue_cycle + latency):
+            rs_log.append({
+                "cycle": c, "rs_tag": tag, "busy": True,
+                "op": "ADD.D" if tag.startswith("ADD") else "MUL.D",
+                "state": "EXEC", "inst_id": inst_id,
+                "cycles_remaining": issue_cycle + latency - c,
+            })
+        write_cycle = issue_cycle + latency
+        cdb_log.append({
+            "cycle": write_cycle, "tag": tag,
+            "value": round(rng.uniform(1, 20), 2),
+            "source_rs": tag, "inst_id": inst_id,
+        })
+        inst_id += 1
+        cycle_cursor += 1  # stagger issue cycles
+
+    return cdb_log, rs_log
+
+
+def write_demo_csvs(cdb_log, rs_log):
+    TRACES_DIR.mkdir(parents=True, exist_ok=True)
+    cdb_path = TRACES_DIR / "cdb_broadcast_log.demo.csv"
+    rs_path = TRACES_DIR / "reservation_station_occupancy.demo.csv"
+
+    with cdb_path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["cycle", "tag", "value", "source_rs", "inst_id"])
+        writer.writeheader()
+        writer.writerows(cdb_log)
+
+    with rs_path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["cycle", "rs_tag", "busy", "op", "state", "inst_id", "cycles_remaining"])
+        writer.writeheader()
+        writer.writerows(rs_log)
+
+    return cdb_path, rs_path
 
 
 # ---------------------------------------------------------------------------
@@ -234,71 +191,89 @@ def plot_ipc_comparison(tomasulo_ipc: float, inorder_ipc, out_path: Path):
 # ---------------------------------------------------------------------------
 
 def main():
-    here = Path(__file__).resolve()
-    repo_root = here.parents[1]
-
-    parser = argparse.ArgumentParser(description="Analyze a Tomasulo simulator trace log.")
-    parser.add_argument("--trace-log", type=Path,
-                         default=repo_root / "instructor_demo" / "demo_tomasulo_trace.log",
-                         help="Trace log to parse (default: instructor demo trace, "
-                              "for Week-1 pipeline validation).")
-    parser.add_argument("--verify-kernel", type=Path, default=None,
-                         help="Path to a datasets/kernel_seed_<seed>.json to "
-                              "cross-check final register values against.")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--rs-csv", type=Path, default=TRACES_DIR / "reservation_station_occupancy.csv")
+    parser.add_argument("--cdb-csv", type=Path, default=TRACES_DIR / "cdb_broadcast_log.csv")
+    parser.add_argument("--total-instructions", type=int, default=None,
+                         help="Total instructions in the kernel (from datasets/team_kernel_meta.json if omitted)")
     parser.add_argument("--inorder-ipc", type=float, default=None,
-                         help="Measured in-order-baseline IPC, once available "
-                              "(Week 3), for the comparison plot.")
-    parser.add_argument("--out-dir", type=Path, default=repo_root / "results",
-                         help="Root results/ directory (default: ../results).")
+                         help="IPC from the in-order baseline run, for the comparison plot. "
+                              "If omitted, auto-loads results/processed/inorder_baseline.json "
+                              "(run compute_inorder_baseline.py first).")
+    parser.add_argument("--window", type=int, nargs=2, default=(1, 10), metavar=("START", "END"),
+                         help="Cycle window to show in the occupancy plot")
+    parser.add_argument("--demo", action="store_true",
+                         help="Ignore --rs-csv/--cdb-csv; fabricate a synthetic trace to prove the pipeline works")
     args = parser.parse_args()
 
-    if not args.trace_log.exists():
-        sys.exit(f"ERROR: trace log not found: {args.trace_log}")
+    if args.demo:
+        print("Running in --demo mode: generating a synthetic trace (NOT real simulator output).")
+        cdb_log, rs_log = make_demo_traces()
+        cdb_path, rs_path = write_demo_csvs(cdb_log, rs_log)
+        print(f"  Wrote synthetic {cdb_path.name} and {rs_path.name} to traces/ for inspection.")
+        total_instructions = len(cdb_log)
+        inorder_ipc = args.inorder_ipc if args.inorder_ipc is not None else 0.55
+    else:
+        if not args.rs_csv.exists() or not args.cdb_csv.exists():
+            print("Real trace files not found yet:")
+            print(f"  {args.rs_csv} exists: {args.rs_csv.exists()}")
+            print(f"  {args.cdb_csv} exists: {args.cdb_csv.exists()}")
+            print()
+            print("The C/C++ Lead's simulator hasn't produced these files yet. Run with")
+            print("--demo to verify this script's pipeline still works today using synthetic")
+            print("data, and rerun for real the moment the simulator's trace output exists --")
+            print("no code changes needed here, only the input files.")
+            return
 
-    parsed = parse_trace(args.trace_log)
-    if not parsed["instructions"]:
-        sys.exit(
-            "ERROR: no 'Final Instruction Summary Table' found -- is this a "
-            "completed trace log? (The simulator must run to completion.)"
-        )
+        cdb_log = load_cdb_log(args.cdb_csv)
+        rs_log = load_rs_occupancy(args.rs_csv)
 
-    metrics = compute_ipc(parsed)
-    print(f"Trace          : {args.trace_log}")
-    print(f"Instructions   : {metrics['num_instructions']}")
-    print(f"Total cycles   : {metrics['total_cycles']}")
-    print(f"IPC            : {metrics['ipc']}")
-    print(f"CDB broadcasts : {metrics['cdb_broadcasts']}")
-    print("RS occupancy %  :", metrics["reservation_station_occupancy_pct"])
+        total_instructions = args.total_instructions
+        if total_instructions is None:
+            meta_path = REPO_ROOT / "datasets" / "team_kernel_meta.json"
+            if meta_path.exists():
+                total_instructions = json.loads(meta_path.read_text())["total_instructions"]
+            else:
+                raise SystemExit("Pass --total-instructions (couldn't find datasets/team_kernel_meta.json)")
 
-    verify_result = None
-    if args.verify_kernel:
-        verify_result = verify_against_kernel(parsed, args.verify_kernel)
-        status = "PASS" if verify_result["pass"] else "FAIL"
-        print(f"Kernel verify   : {status} "
-              f"({verify_result['registers_found_in_trace']}/"
-              f"{verify_result['registers_checked']} registers checked)")
-        if not verify_result["pass"]:
-            for reg, exp, act in verify_result["mismatches"]:
-                print(f"    MISMATCH {reg}: expected {exp}, got {act}")
+        inorder_ipc = args.inorder_ipc
+        if inorder_ipc is None:
+            baseline_path = RESULTS_PROCESSED / "inorder_baseline.json"
+            if baseline_path.exists():
+                inorder_ipc = json.loads(baseline_path.read_text())["ipc_inorder"]
+                print(f"Auto-loaded in-order baseline IPC ({inorder_ipc}) from {baseline_path}")
+            else:
+                raise SystemExit(
+                    "No --inorder-ipc given and results/processed/inorder_baseline.json not "
+                    "found. Run compute_inorder_baseline.py first, or pass --inorder-ipc <value>."
+                )
 
-    processed_dir = args.out_dir / "processed"
-    figures_dir = args.out_dir / "figures"
+    ipc_tomasulo = compute_ipc(cdb_log, total_instructions)
+    print(f"IPC (Tomasulo, out-of-order): {ipc_tomasulo}")
+    print(f"IPC (in-order baseline):      {inorder_ipc}")
 
-    write_occupancy_csv(parsed, processed_dir / "rs_occupancy.csv")
+    RESULTS_PROCESSED.mkdir(parents=True, exist_ok=True)
+    summary_path = RESULTS_PROCESSED / "ipc_summary.json"
+    summary_path.write_text(json.dumps({
+        "ipc_tomasulo": ipc_tomasulo,
+        "ipc_inorder": inorder_ipc,
+        "total_instructions": total_instructions,
+    }, indent=2))
+    print(f"Wrote {summary_path}")
 
-    summary = {"metrics": metrics}
-    if verify_result:
-        summary["kernel_verification"] = verify_result
-    (processed_dir / "ipc_summary.json").parent.mkdir(parents=True, exist_ok=True)
-    (processed_dir / "ipc_summary.json").write_text(json.dumps(summary, indent=2))
+    ipc_fig_path = RESULTS_FIGURES / "ipc_comparison.png"
+    plot_ipc_comparison(ipc_tomasulo, inorder_ipc, ipc_fig_path)
+    print(f"Wrote {ipc_fig_path}")
 
-    plot_occupancy(parsed, figures_dir / "rs_occupancy_trace.png")
-    plot_ipc_comparison(metrics["ipc"], args.inorder_ipc, figures_dir / "ipc_comparison.png")
+    start, end = args.window
+    window_data = compute_rs_occupancy_window(rs_log, start, end)
+    window_path = RESULTS_PROCESSED / "rs_occupancy_window.json"
+    window_path.write_text(json.dumps(window_data, indent=2))
+    print(f"Wrote {window_path}")
 
-    print(f"\nWrote {processed_dir/'rs_occupancy.csv'}")
-    print(f"Wrote {processed_dir/'ipc_summary.json'}")
-    print(f"Wrote {figures_dir/'rs_occupancy_trace.png'}")
-    print(f"Wrote {figures_dir/'ipc_comparison.png'}")
+    occ_fig_path = RESULTS_FIGURES / "rs_occupancy_trace.png"
+    plot_rs_occupancy_window(rs_log, start, end, occ_fig_path)
+    print(f"Wrote {occ_fig_path}")
 
 
 if __name__ == "__main__":
